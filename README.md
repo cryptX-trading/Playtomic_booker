@@ -1,8 +1,11 @@
 # Playtomic Padel Watcher
 
-Surveille automatiquement les disponibilités de terrains de padel sur Playtomic et t'envoie une notification Telegram dès qu'un créneau apparaît.
+Surveille automatiquement :
 
-Tourne sur **GitHub Actions** (gratuit, fonctionne même Mac éteint) toutes les 5 minutes.
+1. **Les terrains disponibles** sur Playtomic et Anybuddy → notification Telegram dès qu'un créneau correspondant à tes préférences se libère.
+2. **Les matchs ouverts** (partie "Chercher un match" de Playtomic) → notification dès qu'un match avec une place libre **et compatible avec ton niveau** apparaît.
+
+**Multi-utilisateurs** : chaque user a ses propres créneaux, son niveau, ses clubs et son chat Telegram, le tout stocké dans Supabase. Tourne sur **GitHub Actions** (gratuit, fonctionne même Mac éteint).
 
 ---
 
@@ -11,103 +14,164 @@ Tourne sur **GitHub Actions** (gratuit, fonctionne même Mac éteint) toutes les
 ```
 playtomic-watcher/
 ├── .github/workflows/check_availability.yml  # Scheduler GitHub Actions
-├── playtomic_client.py                        # Client API Playtomic
-├── booking_manager.py                         # Logique principale
-├── config.yaml                                # Tes clubs et créneaux
-└── requirements.txt
+├── api/
+│   ├── base_client.py        # Interface PlatformClient (slots + matchs)
+│   ├── playtomic_client.py   # Client Playtomic (dispo + matchs ouverts)
+│   ├── anybuddy_client.py    # Client Anybuddy (dispo)
+│   └── supabase_client.py    # Base users (Supabase)
+├── booking_manager.py        # Orchestrateur : fetch, filtres, notifications
+├── config.yaml               # Clubs surveillés + réglages globaux
+├── supabase/schema.sql       # Schéma de la table users
+├── ONBOARDING.md             # Procédure à envoyer aux nouveaux users
+└── tests/
 ```
 
 ---
 
-## Setup (20 minutes, une seule fois)
+## Architecture
 
-### 1. Créer un bot Telegram
+```
+GitHub Actions (cron)
+   └── booking_manager.py
+         ├── config.yaml ............ clubs à surveiller (partagés)
+         ├── Supabase (table users) . préférences + état par user
+         ├── API Playtomic .......... terrains dispo + matchs ouverts
+         ├── API Anybuddy ........... terrains dispo
+         └── Telegram Bot ........... notifications par chat_id
+```
 
-1. Ouvre Telegram et cherche **@BotFather**
-2. Envoie `/newbot`
-3. Choisis un nom et un identifiant (ex: `mon_padel_bot`)
-4. BotFather te donne un **token** — note-le précieusement
-   Exemple : `123456789:ABCdefGHIjklMNOpqrsTUVwxyz`
+- Les **clubs** sont globaux ([config.yaml](config.yaml)) ; chaque user peut s'y restreindre via sa colonne `venues`.
+- Les **préférences** sont par user dans Supabase :
+  - `slots_config` : créneaux terrains désirés (jours, heures de début, durée min) ;
+  - `level` + `notify_matches` + `match_config` : matchs ouverts (le niveau du user doit rentrer dans la fourchette du match, et il doit rester une place) ;
+- L'**anti-doublon** est par user (`slots_sent`, `matches_sent`), purgé automatiquement des dates passées.
 
-### 2. Obtenir ton Chat ID
+---
 
-1. Envoie n'importe quel message à ton bot (ex: "hello")
-2. Ouvre cette URL dans ton navigateur en remplaçant `<TOKEN>` :
-   `https://api.telegram.org/bot<TOKEN>/getUpdates`
-3. Dans la réponse JSON, cherche `"chat": {"id": 123456789}` — c'est ton **Chat ID**
+## Inscription automatique aux matchs ouverts
 
-### 3. Trouver le `tenant_id` de ton club Playtomic
+Pour les users avec `auto_join = true`, le script **rejoint** lui-même les matchs
+ouverts compatibles (au lieu de seulement notifier), via le compte Playtomic
+défini dans les secrets `PLAYTOMIC_EMAIL` / `PLAYTOMIC_PASSWORD` (un seul compte).
 
-1. Va sur [playtomic.io](https://playtomic.io) et recherche ton club
-2. Ouvre les **DevTools** du navigateur (F12 ou Cmd+Option+I sur Mac)
-3. Va dans l'onglet **Réseau** (Network)
-4. Recharge la page ou clique sur "Réserver"
-5. Cherche une requête vers `api.playtomic.io/v1/availability`
-6. Dans les paramètres de la requête, copie la valeur de `tenant_id`
-   Exemple : `2ab75436-9bb0-4e9c-9a6f-b12931a9ca4a`
+- Filtres : fenêtres `match_config` (jours + heures de début), niveau du user dans
+  la fourchette du match, et niveau moyen du match dans
+  `[level_avg_min, level_avg_max]` si la règle les définit.
+- Limites : 1 match par jour, `auto_join.max_per_week` par semaine (config.yaml).
+- **Paiement** : le match n'est confirmé que si un moyen listé dans
+  `auto_join.allowed_payment_types` (Gymlib, pass) est proposé, ou si le montant
+  est 0. Carte bancaire et porte-monnaie sont toujours refusés : le match est
+  alors signalé sur Telegram pour inscription manuelle.
 
-### 4. Configurer `config.yaml`
+Mode réglé par la **variable** GitHub `AUTO_JOIN_MODE` (Settings → Secrets and
+variables → Actions → Variables) :
 
-Ouvre [config.yaml](config.yaml) et remplis :
-- `tenant_id` de tes clubs
-- Les `desired_slots` avec tes jours et horaires préférés
+| Mode | Effet |
+|------|-------|
+| `off` (défaut) | Notifications seules, comme avant |
+| `probe` | Prépare l'inscription à un match, **sans confirmer**, et envoie sur Telegram les moyens de paiement proposés. Sert à trouver le nom de Gymlib |
+| `on` | Inscription réelle |
 
-### 5. Créer un repo GitHub
+Mise en route : migration SQL dans [supabase/schema.sql](supabase/schema.sql) →
+secrets Playtomic → `AUTO_JOIN_MODE=probe` → lire le message Telegram → ajouter
+le type Gymlib dans `allowed_payment_types` → `AUTO_JOIN_MODE=on`.
 
-1. Crée un **repo public** sur GitHub (public = minutes illimitées)
-2. Clone-le et copie les fichiers du projet dedans
-3. Fais un `git push`
+⚠️ API Playtomic non officielle : elle peut changer sans préavis, et son usage
+automatisé n'est pas prévu par les conditions d'utilisation de Playtomic.
 
-> **Repo privé** : les minutes sont limitées à 2000/mois sur le plan gratuit. Dans ce cas, change le cron en `*/10 * * * *` dans le workflow.
+---
 
-### 6. Ajouter les secrets GitHub
+## Ajouter un utilisateur
 
-1. Dans ton repo GitHub, va dans **Settings → Secrets and variables → Actions**
-2. Clique **New repository secret** et ajoute :
-   - `TELEGRAM_BOT_TOKEN` → le token de ton bot
-   - `TELEGRAM_CHAT_ID` → ton chat ID
+Envoie-lui [ONBOARDING.md](ONBOARDING.md). En résumé :
 
-### 7. Activer GitHub Actions
+1. Il envoie `/start` au bot Telegram (obligatoire, sinon le bot ne peut pas lui écrire) ;
+2. Il récupère son Chat ID via **@userinfobot** ;
+3. Il te transmet : prénom, chat ID, niveau Playtomic, créneaux souhaités, matchs ouverts oui/non, clubs ;
+4. Tu l'insères dans Supabase (requête toute prête dans [supabase/schema.sql](supabase/schema.sql) et [ONBOARDING.md](ONBOARDING.md)).
 
-1. Va dans l'onglet **Actions** de ton repo
-2. Si Actions n'est pas activé, clique sur le bouton pour l'activer
-3. Clique sur le workflow **Check Playtomic Availability**
-4. Clique **Run workflow** pour tester immédiatement
+Aucun redéploiement : le prochain run le prend en compte.
+
+---
+
+## Configuration d'un user (table `users` Supabase)
+
+| Colonne | Exemple | Rôle |
+|---------|---------|------|
+| `name` | `Pierre` | Affichage dans les logs |
+| `chat_id` | `123456789` | Destination Telegram |
+| `level` | `4.2` | Niveau Playtomic — requis pour les matchs ouverts |
+| `notify_matches` | `true` | Active les notifications de matchs ouverts |
+| `venues` | `["Paris Padel"]` ou `null` | Restreint aux clubs listés (`null` = tous) |
+| `slots_config` | `[{"days": ["mardi"], "start_times": ["19:00"], "duration_min": 90}]` | Créneaux terrains désirés |
+| `match_config` | `[{"days": ["mardi"], "time_min": "18:00", "time_max": "21:30"}]` | Fenêtres pour les matchs (`[]` = tout accepter) |
+| `slots_sent` / `matches_sent` | géré par le script | Anti-doublons |
+
+Les jours s'écrivent en français ou en anglais.
+
+### Filtre de niveau des matchs
+
+Un match ouvert est notifié si `min_level ≤ ton niveau ≤ max_level`. Un match
+sans fourchette annoncée est considéré ouvert à tous (mention "Niveau non
+précisé" dans la notification). Un match complet n'est jamais notifié.
+
+---
+
+## Setup initial (une seule fois)
+
+### 1. Bot Telegram
+
+1. Sur Telegram, cherche **@BotFather** → `/newbot` → note le **token**.
+
+### 2. Base Supabase
+
+1. Crée un projet sur [supabase.com](https://supabase.com) (plan gratuit).
+2. SQL Editor → colle et exécute [supabase/schema.sql](supabase/schema.sql).
+3. Note l'**URL du projet** et la **clé service_role** (Settings → API).
+
+### 3. Trouver le `tenant_id` d'un club Playtomic
+
+1. [playtomic.io](https://playtomic.io) → cherche le club → DevTools (F12) → onglet **Network**.
+2. Recharge la page → cherche une requête vers `api.playtomic.io/v1/availability` → copie `tenant_id`.
+
+### 4. Secrets GitHub
+
+Dans le repo : **Settings → Secrets and variables → Actions** :
+
+- `TELEGRAM_BOT_TOKEN`
+- `SUPABASE_URL`
+- `SUPABASE_KEY`
+
+### 5. Activer GitHub Actions
+
+Onglet **Actions** → workflow **Check Playtomic Availability** → **Run workflow** pour tester.
 
 ---
 
 ## Tester manuellement
 
 ```bash
-# Installe les dépendances
 pip install -r requirements.txt
 
-# Exporte les variables d'environnement
 export TELEGRAM_BOT_TOKEN="ton_token"
-export TELEGRAM_CHAT_ID="ton_chat_id"
+export SUPABASE_URL="https://xxx.supabase.co"
+export SUPABASE_KEY="ta_cle"
 
-# Lance le script
 python booking_manager.py
+
+# Tests hors-ligne (parsing + filtres matchs)
+python tests/test_open_matches.py
 ```
 
----
-
-## Comment ça marche
-
-1. GitHub Actions exécute `booking_manager.py` toutes les 5 minutes
-2. Le script appelle l'API Playtomic pour chaque club configuré sur les `days_ahead` prochains jours
-3. Il filtre les créneaux selon tes `desired_slots`
-4. Pour les **nouveaux créneaux** (pas encore notifiés), il envoie un message Telegram
-5. L'état est sauvegardé dans `state.json` (via le cache GitHub Actions) pour éviter les doublons
-
-### Exemple de notification
+### Exemples de notifications
 
 ```
-🎾 Terrain disponible !
-📍 Mon Club de Padel
-📅 Jeudi 19 mars à 19:00 (90 min)
-💶 24.0 EUR
-🔗 https://app.playtomic.io
+🎾 Terrain disponible !            🏟 Match ouvert — 1 place(s) !
+📍 Paris Padel                     📍 Paris Padel
+📅 Jeudi 19 mars à 19:00 (90 min)  📅 Lundi 20 juillet à 19:00 (90 min)
+💶 24.0 EUR                        📊 Niveau 3.8 – 4.5
+🔗 Réserver                        👥 3/4 joueurs
+                                   🔗 Rejoindre le match
 ```
 
 ---
@@ -116,8 +180,10 @@ python booking_manager.py
 
 | Problème | Solution |
 |----------|----------|
-| Pas de notification reçue | Vérifie les logs dans l'onglet Actions → vois si des créneaux ont été trouvés |
-| Erreur `TELEGRAM_BOT_TOKEN` manquant | Vérifie que les secrets sont bien ajoutés dans Settings |
-| Aucun créneau détecté | Vérifie le `tenant_id` et les `desired_slots` dans config.yaml |
-| Le workflow ne se lance pas | Sur les repos inactifs, GitHub peut désactiver les scheduled workflows — déclenche-le manuellement une fois |
-| Doublons de notifications | Vide le cache GitHub Actions (Settings → Caches) |
+| Pas de notification reçue | Vérifie les logs dans l'onglet Actions |
+| Un user ne reçoit rien | A-t-il bien envoyé `/start` au bot ? Son `chat_id` est-il correct ? |
+| Pas de notifications de matchs | `notify_matches = true` et `level` renseigné dans Supabase ? `match_search: true` dans config.yaml ? |
+| Erreur secrets manquants | Vérifie `TELEGRAM_BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_KEY` dans Settings |
+| Aucun créneau détecté | Vérifie le `tenant_id` et le `slots_config` du user |
+| Le workflow ne se lance pas | GitHub désactive les crons des repos inactifs — relance-le manuellement |
+| Doublons de notifications | Vide `slots_sent` / `matches_sent` du user dans Supabase |
