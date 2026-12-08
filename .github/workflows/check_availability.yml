@@ -26,4 +26,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          PLAYTOMIC_EMAIL: ${{ secrets.PLAYTOMIC_EMAIL }}
+          PLAYTOMIC_PASSWORD: ${{ secrets.PLAYTOMIC_PASSWORD }}
+          AUTO_JOIN_MODE: ${{ vars.AUTO_JOIN_MODE || 'off' }}
         run: python booking_manager.py

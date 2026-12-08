@@ -3,6 +3,8 @@ api/supabase.py
 Client Supabase — gestion de la base de données utilisateurs.
 """
 
+from __future__ import annotations
+
 import logging
 import os
 import sys
@@ -48,23 +50,43 @@ class SupabaseClient:
         users = resp.json()
 
         for user in users:
-            for rule in user.get("slots_config", []):
+            for rule in user.get("slots_config") or []:
+                rule["days"] = [
+                    _FR_TO_EN_DAYS.get(d.lower(), d.lower())
+                    for d in rule.get("days", [])
+                ]
+            for rule in user.get("match_config") or []:
                 rule["days"] = [
                     _FR_TO_EN_DAYS.get(d.lower(), d.lower())
                     for d in rule.get("days", [])
                 ]
             if user.get("slots_sent") is None:
                 user["slots_sent"] = []
+            if user.get("matches_sent") is None:
+                user["matches_sent"] = []
+            if user.get("matches_joined") is None:
+                user["matches_joined"] = []
+            if user.get("slots_config") is None:
+                user["slots_config"] = []
+            if user.get("match_config") is None:
+                user["match_config"] = []
 
         log.info("%d user(s) chargé(s) depuis Supabase.", len(users))
         return users
 
-    def save_user_state(self, user_id: int, slots_sent: list) -> None:
-        """Met à jour slots_sent pour un user."""
+    def save_user_state(self, user_id: int, slots_sent: list,
+                        matches_sent: list | None = None,
+                        matches_joined: list | None = None) -> None:
+        """Met à jour slots_sent (et matches_sent / matches_joined) pour un user."""
+        payload = {"slots_sent": slots_sent}
+        if matches_sent is not None:
+            payload["matches_sent"] = matches_sent
+        if matches_joined is not None:
+            payload["matches_joined"] = matches_joined
         resp = requests.patch(
             self._url(f"users?id=eq.{user_id}"),
             headers=self._headers(),
-            json={"slots_sent": slots_sent},
+            json=payload,
             timeout=10,
         )
         resp.raise_for_status()

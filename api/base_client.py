@@ -39,3 +39,27 @@ class PlatformClient(ABC):
     @abstractmethod
     def get_booking_url(self, venue_id: str, activity: str) -> str:
         """Retourne l'URL de réservation pour un club."""
+
+    def get_open_matches(self, venue_id: str, activity: str,
+                         from_date: str, to_date: str) -> list:
+        """
+        Retourne les matchs ouverts (rejoignables) pour un club sur une période.
+        Optionnel : les plateformes sans "recherche de match" retournent [].
+
+        Format normalisé d'un match :
+        {
+            "match_id":        "abc-123",
+            "date":            "YYYY-MM-DD",   # date locale Paris
+            "start_time":      "HH:MM",        # heure locale Paris
+            "duration":        90,             # minutes
+            "min_level":       3.5,            # ou None si non précisé
+            "max_level":       4.5,            # ou None si non précisé
+            "players_current": 3,
+            "players_max":     4,
+            "gender":          "MIXED",        # ou None
+            "competition_mode": "FRIENDLY",    # ou None
+            "price":           {"amount": "8.00", "currency": "EUR"},  # ou {}
+            "match_url":       "https://...",
+        }
+        """
+        return []
