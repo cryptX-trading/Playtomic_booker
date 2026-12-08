@@ -63,6 +63,11 @@ défini dans les secrets `PLAYTOMIC_EMAIL` / `PLAYTOMIC_PASSWORD` (un seul compt
   est 0. Carte bancaire et porte-monnaie sont toujours refusés : le match est
   alors signalé sur Telegram pour inscription manuelle.
 
+**E-mail** : après chaque inscription réelle, un e-mail « Match de padel » (lieu,
+date, horaire) part vers la colonne `email` du user. Envoi via Gmail SMTP avec
+les secrets `SMTP_USER` (adresse Gmail d'envoi) et `SMTP_PASSWORD` (mot de passe
+d'application Gmail). Sans ces secrets ou sans `email`, rien n'est envoyé.
+
 Mode réglé par la **variable** GitHub `AUTO_JOIN_MODE` (Settings → Secrets and
 variables → Actions → Variables) :
 

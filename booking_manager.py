@@ -14,6 +14,7 @@ import requests
 import yaml
 
 from api.anybuddy_client import AnybuddyClient
+from api.email_notifier import send_join_email
 from api.playtomic_client import PlaytomicClient
 from api.playtomic_join import JoinError, PaymentNotAllowed, PlaytomicJoiner, get_mode
 from api.supabase_client import SupabaseClient
@@ -506,6 +507,8 @@ def auto_join_for_user(user: dict, open_matches: list, joiner, bot_token: str,
                       f"✅ <b>Inscrit automatiquement !</b>\n"
                       f"{format_match_message(match).split(chr(10), 1)[1]}\n"
                       f"💳 Paiement : {result.get('payment_type')}")
+        send_join_email(user.get("email"), match, format_date_fr(match["_date_str"]),
+                        result.get("payment_type"))
 
     return purge_old_entries(sorted(joined), date.today())
 

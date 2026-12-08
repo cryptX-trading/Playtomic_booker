@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import booking_manager
 from api.playtomic_client import PlaytomicClient
+from api.email_notifier import build_join_email, send_join_email
 from api.playtomic_join import PaymentNotAllowed, choose_payment_method, intent_amount
 
 # Mercredi 7 juillet 2099, 17:00 UTC = 19:00 Paris
@@ -55,14 +56,19 @@ def _user(**over):
             "match_config": RULES, "matches_joined": [], **over}
 
 
+EMAILS = []
+
+
 def _run(user, matches, joiner):
     sent = []
-    original = booking_manager.send_telegram
+    original, original_mail = booking_manager.send_telegram, booking_manager.send_join_email
     booking_manager.send_telegram = lambda t, c, msg: sent.append(msg)
+    booking_manager.send_join_email = lambda to, m, label, pay: EMAILS.append((to, m["match_id"]))
     try:
         return booking_manager.auto_join_for_user(user, matches, joiner, "tok", 2), sent
     finally:
         booking_manager.send_telegram = original
+        booking_manager.send_join_email = original_mail
 
 
 def test_level_average():
@@ -136,6 +142,29 @@ def test_intent_amount():
     assert intent_amount({"price": {"amount": "0.00"}}) == 0.0
     assert intent_amount({"amount": "8 EUR"}) == 8.0
     assert intent_amount({}) is None
+
+
+def test_email_only_on_real_join():
+    EMAILS.clear()
+    _run(_user(email="moi@example.com"), [_match()], FakeJoiner(mode="probe"))
+    assert EMAILS == [], "pas d'e-mail en probe"
+    _run(_user(email="moi@example.com"), [_match()], FakeJoiner())
+    assert EMAILS == [("moi@example.com", "m-1")], EMAILS
+
+
+def test_join_email_body():
+    msg = build_join_email("moi@example.com", "bot@example.com", _match(), "Mercredi 8 juillet", "GYMLIB")
+    assert msg["Subject"] == "Match de padel Mercredi 8 juillet 19:00-20:30 — Paris Padel", msg["Subject"]
+    body = msg.get_content()
+    assert "Match de padel" in body and "Lieu : Paris Padel" in body
+    assert "Date : Mercredi 8 juillet (08/07/2099)" in body and "Horaire : 19:00 - 20:30" in body, body
+    assert not list(msg.iter_attachments())
+
+
+def test_send_join_email_skips_without_config():
+    os.environ.pop("SMTP_USER", None)
+    assert send_join_email("moi@example.com", _match(), "x", None) is False
+    assert send_join_email(None, _match(), "x", None) is False
 
 
 if __name__ == "__main__":

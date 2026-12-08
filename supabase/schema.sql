@@ -32,6 +32,9 @@ alter table users add column if not exists matches_sent jsonb not null default '
 alter table users add column if not exists auto_join boolean not null default false;
 alter table users add column if not exists matches_joined jsonb not null default '[]';
 
+-- E-mail envoyé à chaque inscription auto (lieu, date, horaire)
+alter table users add column if not exists email text;
+
 -- Pierre : matchs de niveau moyen 4 à 5, mercredi/jeudi dès 19h, ou 7h30 en semaine
 -- update users set
 --   auto_join = true,
